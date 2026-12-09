@@ -94,6 +94,26 @@ controlPlane:
           - siderolabs/qemu-guest-agent # Proxmox guest agent
           - siderolabs/iscsi-tools # iSCSI (future block-storage CSI)
 
+  # ┌─────────────────────── ⚠  READ BEFORE APPLYING CONFIG  ──────────────────┐
+  # │ etcd SECRET ENCRYPTION KEY NAME                                          │
+  # │                                                                          │
+  # │ Secrets in etcd are encrypted with secretbox under the key name `key2`   │
+  # │ (that is what the cluster was bootstrapped with in Talos 1.13).          │
+  # │ talhelper now emits that same secret value under the name `key1`.        │
+  # │                                                                          │
+  # │ Kubernetes selects the decryption key by NAME, so applying the freshly   │
+  # │ generated config verbatim makes EVERY secret unreadable and takes the    │
+  # │ kube-apiserver permanently NotReady (observed 2026-12-09).               │
+  # │                                                                          │
+  # │ After `task talos:generate`, before `apply-config`, patch each rendered  │
+  # │ ./clusterconfig/homelab-talos-0N.yaml:                                   │
+  # │   KubeEtcdEncryptionConfig -> providers[0].secretbox.keys[0].name: key2  │
+  # │   and keep `- identity: {}` as the last provider.                        │
+  # │                                                                          │
+  # │ Permanent fix = rotate the key in etcd to `key1` (add key1 first, run    │
+  # │ `kubectl get secrets -A -o json | kubectl replace -f -`, then drop key2) │
+  # │ after which the generated config can be applied unmodified.              │
+  # └──────────────────────────────────────────────────────────────────────────┘
   patches:
     # Disable kube-proxy (Cilium provides the replacement). Talos >= 1.14 uses a
     # separate KubeProxyConfig document instead of .cluster.proxy in v1alpha1.
