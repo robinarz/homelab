@@ -4,55 +4,66 @@ kind: HelmRelease
 metadata:
   name: recyclarr
 spec:
-  chartRef: { kind: OCIRepository, name: recyclarr }
+  chartRef:
+    kind: OCIRepository
+    name: recyclarr
   interval: 1h
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    cleanupOnFail: true
+    remediation:
+      retries: 3
   values:
-    controllers:
-      recyclarr:
-        type: cronjob
-        cronjob:
-          schedule: "0 2 * * *"
-          concurrencyPolicy: Forbid
-          successfulJobsHistory: 1
-          failedJobsHistory: 1
-        containers:
-          app:
-            image:
-              repository: ghcr.io/recyclarr/recyclarr
-              tag: 8.8.0
-            args: ["sync"]
-            env:
-              TZ: ${TIMEZONE}
-              RECYCLARR_DATA_DIR: /tmp
-            envFrom:
-              - secretRef: { name: recyclarr-secret }
-            securityContext:
-              allowPrivilegeEscalation: false
-              readOnlyRootFilesystem: true
-              capabilities: { drop: ["ALL"] }
-            resources:
-              requests: { cpu: 10m }
-              limits: { memory: 128Mi }
-        pod:
-          restartPolicy: Never
-    defaultPodOptions:
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 1000
-        runAsGroup: 1000
-        fsGroup: 1000
-        fsGroupChangePolicy: OnRootMismatch
+    # Recyclarr 9 is a long-running server (not a CronJob): it owns its own
+    # schedule and exposes an HTTP API + /metrics.
+    apiKey:
+      existingSecret: recyclarr-api-key # SOPS-managed, key: api-key
+
+    # recyclarr.yml comes from the kustomize configMapGenerator and is mounted
+    # read-only into /config/configs/. The server reads config only at startup,
+    # so the pod must be restarted after editing it (see note in README).
+    configs:
+      existingConfigMap: recyclarr-configmap
+
+    settings:
+      content: |
+        server:
+          schedule:
+            cron: 0 2 * * *
+          logging:
+            format: text
+
+    env:
+      - name: TZ
+        value: ${TIMEZONE}
+
+    envFrom:
+      # SONARR_API_KEY / RADARR_API_KEY consumed by !env_var in recyclarr.yml
+      - secretRef:
+          name: recyclarr-secret
+
     persistence:
-      config:
-        type: emptyDir
-        globalMounts: [{ path: /config }]
-      config-file:
-        type: configMap
-        name: recyclarr-configmap
-        globalMounts:
-          - path: /config/recyclarr.yml
-            subPath: recyclarr.yml
-            readOnly: true
-      tmp:
-        type: emptyDir
-        globalMounts: [{ path: /tmp }]
+      # Sync state + server DB: maps Sonarr/Radarr IDs to TRaSH IDs. Worth keeping.
+      state:
+        enabled: true
+        storageClass: local-path
+        accessMode: ReadWriteOnce
+        size: 1Gi
+      # Guide clones / caches: cheap to re-download, so keep it ephemeral.
+      data:
+        enabled: false
+
+    # Scraped by kube-prometheus-stack (it discovers ServiceMonitors in all namespaces).
+    serviceMonitor:
+      enabled: true
+
+    resources:
+      requests:
+        cpu: 50m
+        memory: 256Mi
+      limits:
+        # No CPU limit on purpose: it slows the first TRaSH Guides download,
+        # which has to finish inside the startup probe budget.
+        memory: 512Mi
