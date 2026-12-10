@@ -78,7 +78,7 @@ spec:
         # root-owned. Chown it before Prometheus (uid 1000) starts.
         initContainers:
           - name: init-chown-data
-            image: busybox:1.37
+            image: busybox:1.38
             command: ["chown", "-R", "1000:2000", "/prometheus"]
             securityContext:
               runAsNonRoot: false
